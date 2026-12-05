@@ -77,6 +77,7 @@ export interface Verdict {
   ruleId: string | null;
   usedMs: number;
   leftMs: number | null;
+  allowanceMs: number | null;
   resetAt: number | null;
   breakUntil: number;
   needsChecklist: boolean;
@@ -94,7 +95,7 @@ export function defaultConfig(language: Language = "en"): Config {
     reportScope: "selected",
     retentionDays: 90,
     pauseEnabled: true,
-    pauseMaxPerDay: 1,
+    pauseMaxPerDay: 3,
     rules: [],
     profiles: [
       {
@@ -207,6 +208,7 @@ export function evaluate(
     ruleId: r?.id ?? null,
     usedMs: 0,
     leftMs: null,
+    allowanceMs: null,
     resetAt: null,
     breakUntil: 0,
     needsChecklist: false,
@@ -220,8 +222,15 @@ export function evaluate(
     result.resetAt = syncWindow(r, st, now, c.timeZone);
     result.usedMs = st.usedMs;
     result.leftMs = Math.max(0, r.minutes * 60_000 - st.usedMs);
+    result.allowanceMs = r.minutes * 60_000;
     if (r.mode === "block")
-      return { ...result, blocked: true, reason: "manual" };
+      return {
+        ...result,
+        leftMs: null,
+        allowanceMs: null,
+        blocked: true,
+        reason: "manual",
+      };
   }
   for (const owner of c.rules) {
     if (owner.mode === "block") continue;
@@ -245,6 +254,84 @@ export function evaluate(
   if (r && result.leftMs === 0)
     return { ...result, blocked: true, reason: "quota" };
   return result;
+}
+export interface LimitStatus {
+  ruleId: string;
+  host: string;
+  mode: Rule["mode"];
+  reset: Rule["reset"];
+  hours: number;
+  status: "ok" | "low" | "expired" | "break" | "blocked";
+  usedMs: number;
+  allowanceMs: number | null;
+  leftMs: number | null;
+  resetAt: number | null;
+  breakUntil: number;
+}
+/** Minutes-left threshold below which a limit is shown as running low. */
+export const LOW_TIME_MS = 10 * 60_000;
+/** Read-only snapshot of every configured website rule for the popup overview. */
+export function limitOverview(c: Config, s: State, now: number): LimitStatus[] {
+  return c.rules
+    .map((r): LimitStatus => {
+      const v = evaluate(c, s, r.host, now);
+      const status: LimitStatus["status"] =
+        v.reason === "manual"
+          ? "blocked"
+          : v.reason === "break"
+            ? "break"
+            : v.leftMs === 0
+              ? "expired"
+              : v.leftMs !== null && v.leftMs <= LOW_TIME_MS
+                ? "low"
+                : "ok";
+      return {
+        ruleId: r.id,
+        host: r.host,
+        mode: r.mode,
+        reset: r.reset,
+        hours: r.hours,
+        status,
+        usedMs: v.usedMs,
+        allowanceMs: v.allowanceMs,
+        leftMs: v.leftMs,
+        resetAt: v.resetAt,
+        breakUntil: v.breakUntil,
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(a.mode === "block") - Number(b.mode === "block") ||
+        (a.leftMs ?? Infinity) - (b.leftMs ?? Infinity) ||
+        a.host.localeCompare(b.host),
+    );
+}
+/** Pauses used today, counted on the configured calendar. */
+export function pausesUsedToday(c: Config, s: State, now: number): number {
+  return s.pauseDay === dayKey(now, c.timeZone) ? s.pauseCount : 0;
+}
+/**
+ * Starts a global timer pause. PIN verification happens in the caller; this
+ * enforces the duration whitelist, the daily allowance and a single active pause.
+ */
+export function startPause(
+  c: Config,
+  s: State,
+  minutes: unknown,
+  now: number,
+): void {
+  if (!c.pauseEnabled) throw Error("PAUSE_DISABLED");
+  if (!PAUSE_MINUTES.includes(minutes as (typeof PAUSE_MINUTES)[number]))
+    throw Error("Invalid pause duration");
+  if (s.pauseUntil > now) throw Error("PAUSE_ACTIVE");
+  const today = dayKey(now, c.timeZone);
+  if (s.pauseDay !== today) {
+    s.pauseDay = today;
+    s.pauseCount = 0;
+  }
+  if (s.pauseCount >= c.pauseMaxPerDay) throw Error("PAUSE_LIMIT");
+  s.pauseCount++;
+  s.pauseUntil = now + Number(minutes) * 60_000;
 }
 export function updateBreakChecks(
   c: Config,

@@ -7,8 +7,10 @@ import {
   defaultConfig,
   evaluate,
   freshState,
+  limitOverview,
+  pausesUsedToday,
+  startPause,
   normalizeHost,
-  PAUSE_MINUTES,
   profileFor,
   prune,
   resolveRule,
@@ -19,12 +21,14 @@ import { createPin, trustedPage, verifyPin } from "./auth.ts";
 import type { PinRecord } from "./auth.ts";
 import { reconcileProfileState } from "./ux-policy.ts";
 import { prepareImport } from "./transfer.ts";
-import { networkRules } from "./network-policy.ts";
+import { blockedTarget, networkRules } from "./network-policy.ts";
 import type { NetworkRule } from "./network-policy.ts";
 import { chromium } from "./platform.ts";
 import {
+  badgeFor,
   browserLanguage,
   chargeEnd,
+  pendingWarning,
   usageReminderInterval,
 } from "./activity-policy.ts";
 import { GoogleDrive } from "./drive.ts";
@@ -71,6 +75,59 @@ let sessions: Sessions = {},
 const activeTabs = new Map<number, number>(),
   samples = new Map<number, Sample>();
 const reminders = new Map<number, number>();
+/** Last low-time warning mark shown per rule, tied to its allowance window. */
+const warnings = new Map<
+  string,
+  { windowStart: number | null; mark: number }
+>();
+const badges = new Map<number, string>();
+async function updateBadge(
+  tabId: number,
+  url: string | undefined,
+): Promise<void> {
+  if (url?.startsWith(browser.runtime.getURL("ui/blocked.html")))
+    url = blockedTarget(url);
+  const host = url ? urlHost(url) : null;
+  const now = Date.now();
+  const badge = badgeFor(
+    host ? evaluate(config, state, host, now) : null,
+    state.pauseUntil > now,
+  );
+  const key = badge.text + badge.color;
+  if (badges.get(tabId) === key) return;
+  badges.set(tabId, key);
+  await browser.action
+    .setBadgeBackgroundColor({ tabId, color: badge.color })
+    .catch(() => undefined);
+  await browser.action
+    .setBadgeText({ tabId, text: badge.text })
+    .catch(() => undefined);
+  const textColor = (
+    browser.action as unknown as {
+      setBadgeTextColor?: (d: {
+        tabId: number;
+        color: string;
+      }) => Promise<void>;
+    }
+  ).setBadgeTextColor;
+  if (textColor)
+    await textColor({ tabId, color: "#ffffff" }).catch(() => undefined);
+}
+async function refreshBadges(): Promise<void> {
+  for (const tab of await browser.tabs.query({ active: true }))
+    if (tab.id !== undefined) await updateBadge(tab.id, tab.url);
+}
+function lowTimeWarning(host: string, now: number): number | null {
+  const v = evaluate(config, state, host, now);
+  if (!v.ruleId || v.blocked || state.pauseUntil > now) return null;
+  const windowStart = state.sites[v.ruleId]?.windowStart ?? null;
+  const prior = warnings.get(v.ruleId);
+  const last =
+    prior && prior.windowStart === windowStart ? prior.mark : undefined;
+  const mark = pendingWarning(v.leftMs, last);
+  if (mark !== null) warnings.set(v.ruleId, { windowStart, mark });
+  return mark;
+}
 interface CloudMeta {
   deviceId: string;
   enabled: boolean;
@@ -334,8 +391,10 @@ function publicData(host: string | null, now: number): unknown {
     pinSet: !!pin,
     pauseEnabled: config.pauseEnabled,
     pauseUntil: state.pauseUntil,
-    pauseCount: state.pauseDay === dayKey(now) ? state.pauseCount : 0,
+    pauseCount: pausesUsedToday(config, state, now),
     pauseMax: config.pauseMaxPerDay,
+    now,
+    limits: limitOverview(config, state, now),
     current,
     todayMs: host
       ? (today[resolveRule(config, host)?.host ?? host]?.usedMs ?? 0)
@@ -623,9 +682,15 @@ async function message(
       remind = now - previousReminder >= interval;
       reminders.set(sender.tab.id, remind ? now : previousReminder);
     }
+    const warn = lowTimeWarning(host, now);
+    if (warn !== null) {
+      remind = false;
+      reminders.set(sender.tab.id, now);
+    }
     await enforce(now);
+    await updateBadge(sender.tab.id, sender.tab.url);
     await save();
-    return { ...data, remind };
+    return { ...data, remind, warn };
   }
   if (!trusted) throw Error("Untrusted sender");
   if (msg.type === "public") return publicData(targetHost(msg.url), now);
@@ -638,34 +703,24 @@ async function message(
     return { token: await issueSession(now) };
   }
   if (msg.type === "pause") {
-    const host = targetHost(msg.url);
-    if (!host || evaluate(config, state, host, now).reason !== "quota")
-      throw Error(
-        "A temporary pause is available only after a website allowance is exhausted",
-      );
-    if (!config.pauseEnabled || !pin)
-      throw Error("Pause is unavailable. Set a PIN in settings first.");
+    // A parent may stop the timer at any time; the PIN is always required.
+    if (!config.pauseEnabled) throw Error("PAUSE_DISABLED");
+    if (!pin) throw Error("PIN_NEEDED");
+    // Validate cheap preconditions first so a typo is not spent on a doomed request.
+    startPause(config, structuredClone(state), msg.minutes, now);
     if (!(await verifyPin(pin, msg.pin, now))) {
       await save(true);
-      throw Error("Incorrect PIN");
+      throw Error("INCORRECT_PIN");
     }
-    if (!PAUSE_MINUTES.includes(msg.minutes as (typeof PAUSE_MINUTES)[number]))
-      throw Error("Invalid pause duration");
-    if (state.pauseUntil > now) throw Error("A pause is already active");
-    if (state.pauseDay !== dayKey(now)) {
-      state.pauseDay = dayKey(now);
-      state.pauseCount = 0;
-    }
-    if (state.pauseCount >= config.pauseMaxPerDay)
-      throw Error("Daily pause allowance exhausted");
-    state.pauseCount++;
-    state.pauseUntil = now + Number(msg.minutes) * 60_000;
+    startPause(config, state, msg.minutes, now);
+    await refreshBadges();
     await save(true);
     return publicData(targetHost(msg.url), now);
   }
   if (msg.type === "resume") {
     state.pauseUntil = 0;
     await enforce(now);
+    await refreshBadges();
     await save(true);
     return true;
   }
@@ -773,6 +828,8 @@ browser.tabs.onActivated.addListener((info) => {
   void serial(async () => {
     advance(Date.now());
     activeTabs.set(info.windowId, info.tabId);
+    const tab = await browser.tabs.get(info.tabId).catch(() => null);
+    await updateBadge(info.tabId, tab?.url);
     await save();
   });
 });
@@ -792,6 +849,7 @@ browser.tabs.onRemoved.addListener((id) => {
     advance(Date.now());
     samples.delete(id);
     reminders.delete(id);
+    badges.delete(id);
     await save();
   });
 });
@@ -800,6 +858,8 @@ browser.tabs.onUpdated.addListener((id, change) => {
     void serial(async () => {
       advance(Date.now());
       samples.delete(id);
+      badges.delete(id);
+      await updateBadge(id, change.url);
     });
 });
 browser.alarms.create("checkpoint", { periodInMinutes: 0.5 });
@@ -808,6 +868,8 @@ browser.alarms.onAlarm.addListener(() => {
     const now = Date.now();
     advance(now);
     await enforce(now);
+    // A pause can expire between activity reports; keep badges honest.
+    await refreshBadges();
     await save(true);
   });
   void ready.then(() => {

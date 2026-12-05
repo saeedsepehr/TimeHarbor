@@ -79,8 +79,8 @@ const copy = {
   contact: ["Stay in touch", "در تماس باشیم"],
   bugReport: ["Report a bug or suggest an idea", "گزارش باگ یا پیشنهاد"],
   toolbarHelp: [
-    "Can’t see the toolbar icon? Open your browser’s Extensions (puzzle) menu and pin TimeHarbor. Its menu shows this website’s usage, settings and quota-pause controls when available.",
-    "آیکن را نمی‌بینید؟ منوی افزونه‌ها با علامت پازل مرورگر را باز کنید و TimeHarbor را به نوار ابزار سنجاق کنید. منوی آن مصرف سایت، تنظیمات و کنترل وقفه سهمیه را در زمان مجاز نشان می‌دهد.",
+    "Can’t see the toolbar icon? Open your browser’s Extensions (puzzle) menu and pin TimeHarbor. Its menu shows the time left on each limit, settings and the PIN-protected timer pause.",
+    "آیکن را نمی‌بینید؟ منوی افزونه‌ها با علامت پازل مرورگر را باز کنید و TimeHarbor را به نوار ابزار سنجاق کنید. منوی آن زمان باقی‌مانده هر محدودیت، تنظیمات و توقف تایمر با پین را نشان می‌دهد.",
   ],
   openBreak: ["Open break checklist", "باز کردن چک‌لیست استراحت"],
   transfer: ["Move settings between browsers", "انتقال تنظیمات بین مرورگرها"],
@@ -193,9 +193,59 @@ const copy = {
   completed: ["Completed", "تکمیل‌شده"],
   skipped: ["Skipped", "پرش‌شده"],
   pauseHelp: [
-    "A PIN-protected exception after a website’s time allowance ends. Usage is still recorded. It does not bypass permanent blocks or health breaks.",
-    "اجازه موقت با پین پس از تمام‌شدن سهمیه سایت. مصرف همچنان ثبت می‌شود. مسدودی دائمی و استراحت‌های سلامتی را دور نمی‌زند.",
+    "Stops the time limit for every website until the pause ends or you resume. Needs the PIN. Browsing is still recorded in reports; always-blocked sites and health breaks still apply.",
+    "شمارش محدودیت زمانی همه سایت‌ها را تا پایان توقف یا ادامه دستی متوقف می‌کند و به پین نیاز دارد. مرور همچنان در گزارش ثبت می‌شود؛ سایت‌های همیشه‌مسدود و استراحت‌ها به قوت خود باقی‌اند.",
   ],
+  stateCounting: ["Counting", "در حال شمارش"],
+  stateLow: ["Running low", "رو به اتمام"],
+  stateExpired: ["Time’s up", "وقت تمام شد"],
+  statePaused: ["Timer paused", "تایمر متوقف است"],
+  stateBreak: ["Break time", "وقت استراحت"],
+  stateBlocked: ["Always blocked", "همیشه مسدود"],
+  stateNoLimit: ["No limit on this site", "این سایت محدودیتی ندارد"],
+  stateIdle: ["Not counting", "شمارش نمی‌شود"],
+  timeLeft: ["left", "باقی‌مانده"],
+  untilReset: ["until it resets", "تا شارژ دوباره"],
+  usedOf: ["{used} used of {total}", "{used} از {total} مصرف شده"],
+  resetsAt: ["Resets at {time}", "شارژ دوباره: {time}"],
+  backIn: ["Available again in {time}", "دوباره در دسترس تا {time} دیگر"],
+  windowOnUse: [
+    "A {hours}-hour window starts when you first use it",
+    "بازه {hours} ساعته با اولین استفاده شروع می‌شود",
+  ],
+  yourLimits: ["Your limits", "محدودیت‌های شما"],
+  noLimits: [
+    "No time limits yet. Add a website and choose how long it may be used.",
+    "هنوز محدودیتی تعریف نشده. یک سایت اضافه کنید و مدت مجاز استفاده را انتخاب کنید.",
+  ],
+  addLimit: ["Add a limit", "افزودن محدودیت"],
+  pauseTimer: ["Pause timer", "توقف تایمر"],
+  pauseFor: ["Pause for", "مدت توقف"],
+  pausedUntil: [
+    "Counting resumes at {time}",
+    "شمارش ساعت {time} ادامه پیدا می‌کند",
+  ],
+  resumeTimer: ["Resume timer now", "ادامه شمارش از همین حالا"],
+  pausesLeft: [
+    "{left} of {max} pauses left today",
+    "{left} از {max} توقف امروز باقی مانده",
+  ],
+  noPausesLeft: [
+    "No pauses left today. The allowance can be changed in Settings.",
+    "توقف امروز تمام شده. سقف آن در تنظیمات قابل تغییر است.",
+  ],
+  errIncorrectPin: ["Incorrect PIN.", "پین اشتباه است."],
+  errPauseLimit: ["No pauses left today.", "توقف امروز تمام شده است."],
+  errPauseActive: [
+    "The timer is already paused.",
+    "تایمر همین حالا متوقف است.",
+  ],
+  errWait: [
+    "Too many attempts. Try again in {seconds} seconds.",
+    "تلاش زیاد. {seconds} ثانیه دیگر دوباره امتحان کنید.",
+  ],
+  hoursShort: ["{n} h", "{n} ساعت"],
+  minutesShort: ["{n} min", "{n} دقیقه"],
   pauseAllowance: ["Daily pause allowance", "سهمیه وقفه روزانه"],
   pauseLeft: ["Pauses remaining today", "وقفه باقی‌مانده امروز"],
   pauseDisabled: [
@@ -271,12 +321,12 @@ const copy = {
     "گزارش مصرف و فعالیت استراحت قدیمی‌تر از این تعداد روز تقویمی محلی حذف می‌شود.",
   ],
   pauseMaxHelp: [
-    "Maximum number of temporary quota exceptions per local calendar day, shared by all websites. It does not reset every few-hour window. Enter 0 for no exceptions.",
-    "حداکثر دفعات وقفه سهمیه در هر روز تقویمی محلی، مشترک بین همه سایت‌ها. با بازه چندساعته دوباره شارژ نمی‌شود. صفر یعنی بدون وقفه.",
+    "Maximum number of timer pauses per local calendar day, shared by all websites. It does not reset every few-hour window. Enter 0 to turn pausing off in practice.",
+    "حداکثر دفعات توقف تایمر در هر روز تقویمی محلی، مشترک بین همه سایت‌ها. با بازه چندساعته دوباره شارژ نمی‌شود. صفر یعنی بدون توقف.",
   ],
   pinHelp: [
-    "Exactly four digits. The PIN protects settings and temporary quota pauses.",
-    "دقیقاً چهار رقم؛ پین از تنظیمات و وقفه موقت سهمیه محافظت می‌کند.",
+    "Exactly four digits. The PIN protects settings and pausing the timer.",
+    "دقیقاً چهار رقم؛ پین از تنظیمات و توقف تایمر محافظت می‌کند.",
   ],
   nameHelp: [
     "Give this reusable break routine a name you will recognize in website settings.",
@@ -292,6 +342,12 @@ const copy = {
   ],
 } as const;
 export type UxKey = keyof typeof copy;
-export function ux(key: UxKey, language: Language): string {
-  return copy[key][language === "fa" ? 1 : 0];
+export function ux(
+  key: UxKey,
+  language: Language,
+  vars: Record<string, string | number> = {},
+): string {
+  return copy[key][language === "fa" ? 1 : 0].replace(/\{(\w+)\}/g, (m, k) =>
+    k in vars ? String(vars[k]) : m,
+  );
 }

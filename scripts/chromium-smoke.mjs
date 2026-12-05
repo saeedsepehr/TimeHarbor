@@ -22,18 +22,26 @@ const server = createServer(async (req, res) => {
     return;
   }
   res.setHeader("Content-Type", "text/html");
+  if (req.url === "/jump") {
+    res.end(
+      `<!doctype html><title>Jump</title><script>setTimeout(()=>{location.href=${JSON.stringify(site)}},300)</script>`,
+    );
+    return;
+  }
   res.end(
     "<!doctype html><title>TimeHarbor local fixture</title><button>Local activity fixture</button>",
   );
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const site = `http://localhost:${server.address().port}/`;
+const jump = `http://127.0.0.1:${server.address().port}/jump`;
 let html = await readFile(path.join(extension, "ui/options.html"), "utf8");
 html = html.replace("</head>", '<script src="smoke.js" defer></script></head>');
 await writeFile(path.join(extension, "ui/options.html"), html);
 const harness = (await readFile("scripts/firefox-harness.js", "utf8"))
   .replaceAll("__SITE_URL__", site)
-  .replaceAll("__REPORT_URL__", site + "result");
+  .replaceAll("__REPORT_URL__", site + "result")
+  .replaceAll("__JUMP_URL__", jump);
 await writeFile(path.join(extension, "ui/smoke.js"), harness);
 let client, timer;
 const wait = async (predicate, ms = 10000) => {

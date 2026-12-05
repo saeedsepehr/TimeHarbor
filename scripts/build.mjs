@@ -80,15 +80,18 @@ const manifest = {
       run_at: "document_idle",
     },
   ],
+  // Both browsers only redirect a web navigation to an extension page that is
+  // web-accessible. Without this, Firefox silently cancels the redirect and the
+  // site simply fails to load instead of showing the lock page.
+  web_accessible_resources: [
+    {
+      resources: ["ui/blocked.html"],
+      matches: ["http://*/*", "https://*/*"],
+    },
+  ],
   ...(chromium
     ? {
         minimum_chrome_version: "120",
-        web_accessible_resources: [
-          {
-            resources: ["ui/blocked.html"],
-            matches: ["http://*/*", "https://*/*"],
-          },
-        ],
       }
     : {
         browser_specific_settings: {
