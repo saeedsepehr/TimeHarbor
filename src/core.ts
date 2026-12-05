@@ -306,6 +306,23 @@ export function limitOverview(c: Config, s: State, now: number): LimitStatus[] {
         a.host.localeCompare(b.host),
     );
 }
+/**
+ * The next moment the blocking policy changes on its own: a pause or break
+ * ending, or an exhausted allowance resetting. Used to schedule a wake-up so
+ * network rules and open tabs follow the deadline instead of a polling cycle.
+ */
+export function nextDeadline(c: Config, s: State, now: number): number | null {
+  const times: number[] = [];
+  if (s.pauseUntil > now) times.push(s.pauseUntil);
+  for (const r of c.rules) {
+    if (r.mode === "block") continue;
+    const st = s.sites[r.id];
+    if (st && st.breakUntil > now) times.push(st.breakUntil);
+    const v = evaluate(c, s, r.host, now);
+    if (v.leftMs === 0 && v.resetAt && v.resetAt > now) times.push(v.resetAt);
+  }
+  return times.length ? Math.min(...times) : null;
+}
 /** Pauses used today, counted on the configured calendar. */
 export function pausesUsedToday(c: Config, s: State, now: number): number {
   return s.pauseDay === dayKey(now, c.timeZone) ? s.pauseCount : 0;

@@ -59,7 +59,7 @@ const manifest = {
     "alarms",
     ...(oauthBroker ? ["identity"] : []),
     ...(chromium
-      ? ["declarativeNetRequestWithHostAccess"]
+      ? ["declarativeNetRequestWithHostAccess", "scripting"]
       : ["webRequest", "webRequestBlocking"]),
   ],
   host_permissions: ["http://*/*", "https://*/*"],

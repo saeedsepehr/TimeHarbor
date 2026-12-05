@@ -8,6 +8,7 @@ import {
   evaluate,
   freshState,
   limitOverview,
+  nextDeadline,
   pausesUsedToday,
   startPause,
   normalizeHost,
@@ -280,6 +281,7 @@ const ready = (async () => {
       | {
           samples?: [number, Sample][];
           reminders?: [number, number][];
+          warnings?: [string, { windowStart: number | null; mark: number }][];
           lastAdvance?: number;
         }
       | undefined;
@@ -288,6 +290,8 @@ const ready = (async () => {
         samples.set(id, sample);
       for (const [id, time] of observations.reminders ?? [])
         reminders.set(id, time);
+      for (const [id, warning] of observations.warnings ?? [])
+        warnings.set(id, warning);
       if (typeof observations.lastAdvance === "number")
         lastAdvance = observations.lastAdvance;
     }
@@ -311,9 +315,19 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   queue = next.catch(() => undefined);
   return next;
 }
+let scheduledDeadline = 0;
+/** One-shot wake-up at the next policy deadline (pause/break end, reset). */
+async function scheduleDeadline(now: number): Promise<void> {
+  const at = nextDeadline(config, state, now) ?? 0;
+  if (at === scheduledDeadline) return;
+  scheduledDeadline = at;
+  if (at) await browser.alarms.create("deadline", { when: at + 250 });
+  else await browser.alarms.clear("deadline");
+}
 async function save(force = false): Promise<void> {
   const now = Date.now();
   await syncNetwork(now);
+  await scheduleDeadline(now);
   if (force || now - lastSave >= 10_000) {
     prune(config, state, now);
     await browser.storage.local.set({ config, state, pin, cloudMeta: cloud });
@@ -322,6 +336,7 @@ async function save(force = false): Promise<void> {
         observations: {
           samples: [...samples],
           reminders: [...reminders],
+          warnings: [...warnings],
           lastAdvance,
         },
       });
@@ -885,7 +900,31 @@ browser.runtime.onStartup.addListener(() => {
 });
 browser.runtime.onInstalled.addListener((details) => {
   if (details.reason === "install") void browser.runtime.openOptionsPage();
+  // Chromium does not inject manifest content scripts into tabs that were open
+  // before install/update/reload, so those tabs would never be counted or
+  // warned until reloaded. Firefox injects them itself.
+  if (chromium) void injectExistingTabs();
 });
+async function injectExistingTabs(): Promise<void> {
+  const scripting = (
+    browser as unknown as {
+      scripting?: {
+        executeScript(d: {
+          target: { tabId: number };
+          files: string[];
+        }): Promise<unknown>;
+      };
+    }
+  ).scripting;
+  if (!scripting) return;
+  for (const tab of await browser.tabs.query({
+    url: ["http://*/*", "https://*/*"],
+  }))
+    if (tab.id !== undefined && !tab.discarded)
+      await scripting
+        .executeScript({ target: { tabId: tab.id }, files: ["content.js"] })
+        .catch(() => undefined);
+}
 browser.permissions.onRemoved.addListener((permissions) => {
   if (
     permissions.data_collection?.some(

@@ -123,21 +123,30 @@ async function heartbeat(force = false): Promise<void> {
       notice(text);
     }
   } catch {
-    /* The extension may be reloading; the next heartbeat reconnects. */
+    // After an update or reload, Chromium orphans this copy of the script
+    // (a fresh one is injected); stop polling instead of failing forever.
+    if (!browser.runtime?.id) clearInterval(timer);
+    /* Otherwise the extension may be reloading; the next heartbeat reconnects. */
   }
 }
-document.addEventListener("visibilitychange", () => {
-  void heartbeat(true);
-});
-for (const event of ["play", "pause", "ended"])
-  document.addEventListener(
-    event,
-    () => {
-      void heartbeat();
-    },
-    true,
-  );
-void heartbeat();
-setInterval(() => {
+let timer: ReturnType<typeof setInterval> | undefined;
+const marker = globalThis as { __timeHarborContent?: boolean };
+if (!marker.__timeHarborContent) {
+  // Guard against a second injection into the same page.
+  marker.__timeHarborContent = true;
+  document.addEventListener("visibilitychange", () => {
+    void heartbeat(true);
+  });
+  for (const event of ["play", "pause", "ended"])
+    document.addEventListener(
+      event,
+      () => {
+        void heartbeat();
+      },
+      true,
+    );
   void heartbeat();
-}, 5000);
+  timer = setInterval(() => {
+    void heartbeat();
+  }, 5000);
+}
