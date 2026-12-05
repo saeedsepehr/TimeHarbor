@@ -171,3 +171,19 @@ test("both builds make the lock page web-accessible so redirects are not dropped
   );
   assert.match(shared, /web_accessible_resources[\s\S]*ui\/blocked\.html/);
 });
+
+test("the next policy deadline covers pause end, break end and exhausted-allowance reset", async () => {
+  const { nextDeadline } = await import("../src/core.ts");
+  const c = setup(),
+    s = freshState();
+  assert.equal(nextDeadline(c, s, start), null);
+  account(c, s, "instagram.com", start, start + 600_000, false);
+  const midnight = new Date(2026, 0, 6).getTime();
+  assert.equal(nextDeadline(c, s, start + 600_000), midnight);
+  startPause(c, s, 30, start + 600_000);
+  assert.equal(nextDeadline(c, s, start + 600_000), start + 2_400_000);
+  // A running (not exhausted) allowance has no deadline of its own.
+  const fresh = freshState();
+  account(c, fresh, "youtube.com", start, start + 60_000, false);
+  assert.equal(nextDeadline(c, fresh, start + 60_000), null);
+});
