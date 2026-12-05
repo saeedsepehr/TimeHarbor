@@ -140,11 +140,25 @@ void (async () => {
     if (browser.runtime.getURL("").startsWith("chrome-extension:"))
       document.querySelector(".transfer-card button").click();
     result = await call("pause", {
+      pin: "0000",
+      minutes: 5,
+      url: "__SITE_URL__",
+    });
+    assert(
+      !result.ok && result.error === "INCORRECT_PIN",
+      "Pause must reject a wrong PIN",
+    );
+    result = await call("pause", {
       pin: "1234",
       minutes: 5,
       url: "__SITE_URL__",
     });
-    assert(!result.ok, "Early quota pause should not be available");
+    assert(
+      result.ok && result.data.pauseUntil > Date.now(),
+      "A parent can pause the timer before the allowance runs out",
+    );
+    assert((await call("resume")).ok, "Early resume failed");
+    checks.push("wrong PIN rejected; PIN pause available before quota expiry");
     await browser.tabs.update(tab.id, { active: true });
     await new Promise((r) => setTimeout(r, 52000));
     await browser.tabs.update(home.id, { active: true });
@@ -164,7 +178,7 @@ void (async () => {
       result.data.current?.reason === "quota",
       "Actual quota should expire after one minute",
     );
-    checks.push("real quota expiry and rejection of pre-quota pauses");
+    checks.push("real quota expiry");
     checks.push(
       "simultaneous break and quota expiry keeps the quota locked after skipping",
     );
@@ -188,6 +202,16 @@ void (async () => {
       return current.url?.includes("/ui/blocked.html");
     });
     checks.push("network-level manual blocking redirects navigation");
+    // A navigation started by a web page (not by the extension) must also land
+    // on the lock page; Firefox requires the page to be web-accessible.
+    await browser.tabs.update(tab.id, { url: "__JUMP_URL__" });
+    await wait(async () => {
+      const current = await browser.tabs.get(tab.id);
+      return current.url?.includes("/ui/blocked.html");
+    });
+    checks.push(
+      "page-initiated navigation to a blocked site shows the lock page",
+    );
     document.querySelector("nav button:nth-child(5)").click();
     await wait(() => document.querySelector(".social-links"));
     assert(

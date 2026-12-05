@@ -15,7 +15,8 @@ TimeHarbor is an open-source desktop browser extension for mindful browsing, hea
 - Per-domain daily allowances or first-use windows, such as 60 minutes in six hours. Matching includes subdomains and uses the most specific rule.
 - Manual permanent website blocking and a lock page showing usage and the next reset time.
 - Four-digit PIN protection for viewing/changing settings, PBKDF2 hashing with random salts, expiring sessions and failed-attempt backoff.
-- PIN-protected quota pauses after the allowance runs out: 5, 15, 30, 60, 120, 180 or 240 minutes. The count limit is shared across websites per local calendar day, including for hourly quota windows. Pauses never bypass breaks or permanent blocks.
+- A live popup: time used of each allowance, time left (counting down), reset time, and a clear "time's up" state, plus a toolbar badge with the minutes left on the current site and on-page heads-ups at 10, 5 and 1 minutes.
+- PIN-protected timer pause from the popup at any time (for example by a parent): 5, 15, 30, 60, 120, 180 or 240 minutes, resumable early. The count limit is shared across websites per local calendar day, including for hourly quota windows. Pauses never bypass breaks or permanent blocks.
 - Reusable break profiles with per-site assignment, optional global website scope, custom reminders and mandatory or optional checklists. Required confirmations appear after the timer; optional check-ins are usable during the break. Continue always waits for the minimum break duration. Early skipping is a separate per-profile setting, off by default.
 - Inline website/profile editors, linked-site management, page guides and keyboard-accessible field help. Disconnecting a profile preserves website limits and turns off its scheduled breaks.
 - A three-step copying wizard with source selection, identical-destination detection and a review before applying changes.
@@ -63,14 +64,14 @@ Selenium Manager may download Firefox/geckodriver into its user cache on first b
 
 For Chromium, run `npm run build:chromium`, open `chrome://extensions` (or `edge://extensions`), enable Developer mode and choose **Load unpacked**, selecting `dist-chromium/`. Its build uses an MV3 service worker and declarative network rules, not blocking webRequest. The Chromium tests use the installed browser's local DevTools protocol in a fresh test profile; they do not need ChromeDriver or change your normal profile. Other Chromium browsers require their own validation.
 
-If the toolbar icon is hidden, open your browser's **Extensions** (puzzle) menu and pin TimeHarbor. The popup shows the current website's usage, settings, break access and quota-pause controls when allowed. The extension cannot silently pin itself. In Settings, use **Move settings between browsers** to export a JSON file and import it on the destination installation. Each browser still measures its own usage and retains its own PIN.
+If the toolbar icon is hidden, open your browser's **Extensions** (puzzle) menu and pin TimeHarbor. The popup shows time left on the current website and every limit, settings, break access and the PIN-protected timer pause. The extension cannot silently pin itself. In Settings, use **Move settings between browsers** to export a JSON file and import it on the destination installation. Each browser still measures its own usage and retains its own PIN.
 
 ## Getting started
 
 1. Add website domains and choose a daily or first-use allowance.
 2. Create break profiles and assign them to websites. A break frequency of **0** disables new scheduled breaks for that profile.
 3. In Settings, choose whether to record only configured domains or all visited domains, select retention and set a PIN if desired. Pausing requires a configured PIN.
-4. The family-defaults button requires a new PIN, disables temporary pauses and early break skipping, and makes profile checklists mandatory. Review the resulting site rules yourself.
+4. The family-defaults button requires a new PIN, keeps the PIN-protected timer pause for the parent, disables early break skipping, and makes profile checklists mandatory. Review the resulting site rules yourself.
 
 To update an already loaded development build, replace the extracted files in the same folder and use **Reload** in `about:debugging`. The extension ID is unchanged, and old profiles acquire the new skip setting with skipping disabled. Avoid removing the addon when preserving its local settings/history.
 

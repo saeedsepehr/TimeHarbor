@@ -2,6 +2,7 @@ import { dayKey, normalizeHost, PAUSE_MINUTES, defaultConfig } from "./core.ts";
 import type {
   Config,
   Language,
+  LimitStatus,
   Profile,
   Rule,
   State,
@@ -34,6 +35,8 @@ interface PublicData {
   pauseMax: number;
   current: Verdict | null;
   todayMs: number;
+  now: number;
+  limits: LimitStatus[];
 }
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const status = document.querySelector<HTMLDivElement>("#status")!;
@@ -67,7 +70,58 @@ const checks = new Set<number>();
 let fieldSequence = 0;
 type Word = Parameters<typeof t>[0];
 const tr = (key: Word): string => t(key, lang);
-const u = (key: UxKey): string => ux(key, lang);
+const u = (key: UxKey, vars?: Record<string, string | number>): string =>
+  ux(key, lang, vars);
+/** Translate background error codes into the interface language. */
+function errorText(message: string): string {
+  const wait = /^Try again in (\d+) seconds$/.exec(message);
+  if (wait) return u("errWait", { seconds: num(Number(wait[1])) });
+  const codes: Record<string, UxKey> = {
+    INCORRECT_PIN: "errIncorrectPin",
+    "Incorrect PIN": "errIncorrectPin",
+    PAUSE_LIMIT: "errPauseLimit",
+    PAUSE_ACTIVE: "errPauseActive",
+    PAUSE_DISABLED: "pauseDisabled",
+    PIN_NEEDED: "pinNeeded",
+  };
+  const key = codes[message];
+  return key ? u(key) : message;
+}
+function num(n: number, digits = 1): string {
+  return new Intl.NumberFormat(lang, {
+    minimumIntegerDigits: digits,
+    useGrouping: false,
+  }).format(n);
+}
+/** Live clock text, e.g. 1:42:07 or 4:05, in the interface's digits. */
+function clock(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000)),
+    h = Math.floor(total / 3600),
+    m = Math.floor((total % 3600) / 60),
+    sec = total % 60;
+  return h
+    ? `${num(h)}:${num(m, 2)}:${num(sec, 2)}`
+    : `${num(m)}:${num(sec, 2)}`;
+}
+/** Compact duration, e.g. "3 h 18 min" or "45 min". */
+function short(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 60_000)),
+    h = Math.floor(total / 60),
+    m = total % 60;
+  const parts: string[] = [];
+  if (h) parts.push(u("hoursShort", { n: num(h) }));
+  if (m || !h) parts.push(u("minutesShort", { n: num(m) }));
+  return parts.join(" ");
+}
+function timeOfDay(at: number): string {
+  const d = new Date(at),
+    sameDay = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString(lang, {
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(sameDay ? {} : { weekday: "short" }),
+  });
+}
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls = "",
@@ -111,7 +165,10 @@ async function request<T>(
 function run(action: () => Promise<void>): void {
   void action().catch((e: unknown) => {
     if (e instanceof Error && e.message === "AUTH_REQUIRED") unlockView();
-    announce(e instanceof Error ? e.message : "Request failed", true);
+    announce(
+      e instanceof Error ? errorText(e.message) : "Request failed",
+      true,
+    );
   });
 }
 function setLanguage(language: Language): void {
@@ -1194,7 +1251,8 @@ function settingsView(main: HTMLElement): void {
         if (!newPin.value) throwError("Enter a new four-digit PIN first");
         else {
           const next = structuredClone(config);
-          next.pauseEnabled = false;
+          // Pausing needs the parent PIN, so it stays available to the parent.
+          next.pauseEnabled = true;
           next.profiles = next.profiles.map((p) => ({
             ...p,
             required: true,
@@ -1468,30 +1526,32 @@ async function leaveBreak(
     throw Error(u("missingReturnUrl"));
   location.replace(target.href);
 }
-function pauseForm(data: PublicData): HTMLElement {
-  const box = card();
-  box.classList.add("pause-card");
-  box.append(el("h2", "", tr("pause")), el("p", "muted", u("pauseHelp")));
-  const left = Math.max(0, data.pauseMax - data.pauseCount);
-  box.append(
-    el(
-      "p",
-      "allowance-summary",
-      `${u("pauseLeft")}: ${left} / ${data.pauseMax}`,
-    ),
-    el("small", "muted", u("pauseMaxHelp")),
-  );
-  if (data.pauseUntil > Date.now()) {
+let lastPublic: PublicData | null = null,
+  pinDraft = "",
+  pauseOpen = false;
+/** PIN-protected global timer pause, shown in the popup and on the lock page. */
+function pauseCard(data: PublicData): HTMLElement {
+  const box = el("section", "pause-card");
+  const paused = data.pauseUntil > Date.now();
+  if (paused) {
+    box.classList.add("is-paused");
+    const head = el("div", "pause-head");
+    head.append(el("strong", "", u("statePaused")));
+    const left = el("span", "pause-clock", clock(data.pauseUntil - Date.now()));
+    left.id = "pause-left";
+    left.setAttribute("role", "timer");
+    head.append(left);
     box.append(
-      el("p", "", new Date(data.pauseUntil).toLocaleTimeString(lang)),
+      head,
+      el("p", "muted", u("pausedUntil", { time: timeOfDay(data.pauseUntil) })),
       button(
-        tr("resume"),
+        u("resumeTimer"),
         () =>
           run(async () => {
             await request("resume");
             await renderPublic();
           }),
-        "button primary",
+        "button wide",
       ),
     );
     return box;
@@ -1501,21 +1561,50 @@ function pauseForm(data: PublicData): HTMLElement {
     return box;
   }
   if (!data.pinSet) {
-    box.append(el("p", "muted", u("pinNeeded")));
+    box.append(
+      el("p", "muted", u("pinNeeded")),
+      button(
+        tr("settings"),
+        () => void browser.runtime.openOptionsPage(),
+        "button small",
+      ),
+    );
     return box;
   }
-  const form = el("form", "stack"),
+  const left = Math.max(0, data.pauseMax - data.pauseCount);
+  const details = el("details", "pause-details");
+  details.open = pauseOpen;
+  details.addEventListener("toggle", () => {
+    pauseOpen = details.open;
+    if (details.open) pin.focus();
+  });
+  const summary = el("summary", "pause-summary");
+  summary.append(
+    el("span", "pause-icon", "❚❚"),
+    el("strong", "", u("pauseTimer")),
+    el(
+      "small",
+      "muted",
+      left
+        ? u("pausesLeft", { left: num(left), max: num(data.pauseMax) })
+        : u("errPauseLimit"),
+    ),
+  );
+  details.append(summary);
+  const form = el("form", "pause-form"),
     pin = pinInput(),
     time = select(
-      PAUSE_MINUTES.map((n) => [String(n), `${n} ${tr("minutes")}`]),
-      "15",
+      PAUSE_MINUTES.map((n) => [String(n), short(n * 60_000)]),
+      "30",
     );
   pin.required = true;
-  form.append(
-    field(tr("minutes"), time, u("pauseHelp")),
-    field(tr("pin"), pin),
-  );
-  const submit = el("button", "button primary", tr("pause"));
+  pin.value = pinDraft;
+  pin.autocomplete = "off";
+  pin.addEventListener("input", () => {
+    pinDraft = pin.value;
+  });
+  form.append(field(u("pauseFor"), time), field(tr("pin"), pin));
+  const submit = el("button", "button primary", u("pauseTimer"));
   submit.type = "submit";
   submit.disabled = left === 0;
   form.append(submit);
@@ -1525,11 +1614,263 @@ function pauseForm(data: PublicData): HTMLElement {
       minutes: Number(time.value),
       url: currentUrl,
     });
-    pin.value = "";
+    pin.value = pinDraft = "";
+    pauseOpen = false;
     await renderPublic();
   });
-  box.append(form);
+  details.append(
+    el("p", "muted pause-help", left ? u("pauseHelp") : u("noPausesLeft")),
+    form,
+  );
+  box.append(details);
   return box;
+}
+type Tone = "ok" | "low" | "expired" | "paused" | "break" | "blocked" | "none";
+function toneOf(status: LimitStatus["status"] | null, paused: boolean): Tone {
+  if (!status) return "none";
+  if (status === "blocked" || status === "break") return status;
+  if (paused) return "paused";
+  return status;
+}
+function toneLabel(tone: Tone): string {
+  return u(
+    (
+      {
+        ok: "stateCounting",
+        low: "stateLow",
+        expired: "stateExpired",
+        paused: "statePaused",
+        break: "stateBreak",
+        blocked: "stateBlocked",
+        none: "stateNoLimit",
+      } as const
+    )[tone],
+  );
+}
+const RING = 2 * Math.PI * 54;
+function limitDetail(l: LimitStatus): string {
+  return l.allowanceMs === null
+    ? ""
+    : u("usedOf", { used: short(l.usedMs), total: short(l.allowanceMs) });
+}
+function resetText(l: LimitStatus, now: number): string {
+  if (l.mode === "block") return "";
+  if (l.resetAt) {
+    if (l.status === "expired")
+      return u("backIn", { time: clock(l.resetAt - now) });
+    return u("resetsAt", { time: timeOfDay(l.resetAt) });
+  }
+  return u("windowOnUse", { hours: num(l.hours) });
+}
+/** Time left, or once expired, time until the allowance comes back. */
+function gaugeClock(l: LimitStatus, now: number): string {
+  return l.status === "expired" && l.resetAt
+    ? clock(l.resetAt - now)
+    : clock(l.leftMs ?? 0);
+}
+function setText(id: string, text: string): void {
+  const node = document.getElementById(id);
+  if (node && node.textContent !== text) node.textContent = text;
+}
+/** Update the live parts of the popup without rebuilding the form. */
+function livePopup(data: PublicData): void {
+  const now = Date.now(),
+    paused = data.pauseUntil > now;
+  const current = data.limits.find((l) => l.ruleId === data.current?.ruleId);
+  if (current && current.leftMs !== null && current.allowanceMs) {
+    setText("gauge-time", gaugeClock(current, now));
+    setText("gauge-detail", limitDetail(current));
+    setText("gauge-reset", resetText(current, now));
+    const arc = document.getElementById("gauge-arc");
+    arc?.setAttribute(
+      "stroke-dashoffset",
+      String(RING * (1 - current.leftMs / current.allowanceMs)),
+    );
+  }
+  for (const l of data.limits) {
+    if (l.leftMs !== null) setText(`limit-left-${l.ruleId}`, short(l.leftMs));
+    const bar = document.getElementById(`limit-bar-${l.ruleId}`);
+    if (bar && l.allowanceMs)
+      bar.style.inlineSize = `${(100 * Math.min(l.usedMs, l.allowanceMs)) / l.allowanceMs}%`;
+    if (l.status === "expired")
+      setText(`limit-reset-${l.ruleId}`, resetText(l, now));
+  }
+  if (paused) setText("pause-left", clock(data.pauseUntil - now));
+}
+/** Lock page live text: reset countdown and pause countdown. */
+function liveLock(data: PublicData): void {
+  const limit = data.limits.find((l) => l.ruleId === data.current?.ruleId);
+  if (limit?.resetAt) setText("lock-reset", clock(limit.resetAt - Date.now()));
+  if (data.pauseUntil > Date.now())
+    setText("pause-left", clock(data.pauseUntil - Date.now()));
+}
+function popupView(main: HTMLElement, data: PublicData): void {
+  const now = Date.now(),
+    paused = data.pauseUntil > now,
+    v = data.current;
+  const current = data.limits.find((l) => l.ruleId === v?.ruleId) ?? null;
+  const tone = toneOf(current?.status ?? null, paused);
+  main.dataset.tone = tone;
+  const head = el("header", "pop-head");
+  head.append(brand());
+  const pill = el("span", `state-pill tone-${paused ? "paused" : tone}`);
+  pill.textContent =
+    paused && tone !== "paused" ? u("statePaused") : toneLabel(tone);
+  pill.setAttribute("role", "status");
+  head.append(pill);
+  main.append(head);
+
+  const site = el("section", `site-card tone-${tone}`);
+  if (v) site.append(el("p", "site-host", v.host));
+  if (current && current.allowanceMs && current.leftMs !== null) {
+    const gauge = el("div", "gauge");
+    const svgNs = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNs, "svg");
+    svg.setAttribute("viewBox", "0 0 128 128");
+    svg.setAttribute("aria-hidden", "true");
+    const track = document.createElementNS(svgNs, "circle"),
+      arc = document.createElementNS(svgNs, "circle");
+    for (const c of [track, arc]) {
+      c.setAttribute("cx", "64");
+      c.setAttribute("cy", "64");
+      c.setAttribute("r", "54");
+      c.setAttribute("fill", "none");
+      c.setAttribute("stroke-width", "10");
+    }
+    track.setAttribute("class", "gauge-track");
+    arc.setAttribute("class", "gauge-arc");
+    arc.id = "gauge-arc";
+    arc.setAttribute("stroke-linecap", "round");
+    arc.setAttribute("stroke-dasharray", String(RING));
+    arc.setAttribute(
+      "stroke-dashoffset",
+      String(RING * (1 - current.leftMs / current.allowanceMs)),
+    );
+    arc.setAttribute("transform", "rotate(-90 64 64)");
+    svg.append(track, arc);
+    const center = el("div", "gauge-center");
+    const time = el("strong", "gauge-time", gaugeClock(current, now));
+    time.id = "gauge-time";
+    time.setAttribute("role", "timer");
+    time.setAttribute("aria-live", "off");
+    center.append(
+      time,
+      el(
+        "span",
+        "",
+        current.status === "expired" && current.resetAt
+          ? u("untilReset")
+          : u("timeLeft"),
+      ),
+    );
+    gauge.append(svg, center);
+    const detail = el("p", "gauge-detail", limitDetail(current));
+    detail.id = "gauge-detail";
+    const reset = el("p", "gauge-reset muted", resetText(current, now));
+    reset.id = "gauge-reset";
+    site.append(gauge, detail, reset);
+  } else if (current?.status === "blocked") {
+    site.append(el("p", "site-note", tr("manual")));
+  } else if (v?.reason !== "break") {
+    site.append(
+      el(
+        "p",
+        "site-note muted",
+        v ? u("stateNoLimit") : `${tr("today")}: ${short(data.todayMs)}`,
+      ),
+    );
+  }
+  if (v?.reason === "break")
+    site.append(
+      el("p", "site-note", tr("break")),
+      button(
+        u("openBreak"),
+        () => {
+          void browser.tabs.create({
+            url:
+              browser.runtime.getURL("ui/blocked.html") +
+              "?url=" +
+              encodeURIComponent(currentUrl),
+          });
+        },
+        "button primary wide",
+      ),
+    );
+  main.append(site);
+
+  const list = el("section", "limit-list");
+  list.append(el("h2", "", u("yourLimits")));
+  if (!data.limits.length) {
+    list.append(
+      el("p", "muted", u("noLimits")),
+      button(
+        u("addLimit"),
+        () => void browser.runtime.openOptionsPage(),
+        "button primary small",
+      ),
+    );
+  }
+  const rows = el("ul", "");
+  for (const l of data.limits) {
+    const rowTone = toneOf(l.status, paused);
+    const row = el("li", `limit-row tone-${rowTone}`);
+    if (l.ruleId === current?.ruleId) row.classList.add("is-current");
+    const top = el("div", "limit-top");
+    top.append(el("span", "limit-host", l.host));
+    const right = el(
+      "span",
+      "limit-left",
+      l.leftMs === null
+        ? toneLabel(rowTone)
+        : l.status === "expired"
+          ? u("stateExpired")
+          : short(l.leftMs),
+    );
+    if (l.leftMs !== null && l.status !== "expired")
+      right.id = `limit-left-${l.ruleId}`;
+    top.append(right);
+    row.append(top);
+    if (l.allowanceMs) {
+      const meter = el("div", "limit-meter");
+      const fill = el("div", "limit-fill");
+      fill.id = `limit-bar-${l.ruleId}`;
+      fill.style.inlineSize = `${(100 * Math.min(l.usedMs, l.allowanceMs)) / l.allowanceMs}%`;
+      meter.append(fill);
+      meter.setAttribute("role", "meter");
+      meter.setAttribute("aria-label", `${l.host}: ${limitDetail(l)}`);
+      meter.setAttribute("aria-valuemin", "0");
+      meter.setAttribute("aria-valuemax", String(l.allowanceMs));
+      meter.setAttribute("aria-valuenow", String(l.usedMs));
+      row.append(meter);
+      if (l.status === "expired") {
+        const reset = el("small", "muted", resetText(l, now));
+        reset.id = `limit-reset-${l.ruleId}`;
+        row.append(reset);
+      }
+    }
+    rows.append(row);
+  }
+  if (data.limits.length) list.append(rows);
+  main.append(list);
+  if (data.limits.some((l) => l.mode === "limit") || paused)
+    main.append(pauseCard(data));
+  const foot = el("footer", "pop-foot");
+  foot.append(
+    button(
+      tr("settings"),
+      () => void browser.runtime.openOptionsPage(),
+      "button small",
+    ),
+    button(
+      u("about"),
+      () =>
+        void browser.tabs.create({
+          url: browser.runtime.getURL("ui/options.html") + "#about",
+        }),
+      "button subtle small",
+    ),
+  );
+  main.append(foot);
 }
 function updateBreakClock(): void {
   const v = activeBreak;
@@ -1587,6 +1928,7 @@ function updateBreakClock(): void {
 }
 async function renderPublic(): Promise<void> {
   const data = await request<PublicData>("public", { url: currentUrl });
+  lastPublic = data;
   setLanguage(data.language);
   const v = data.current,
     reason = v?.reason ?? "none";
@@ -1605,8 +1947,14 @@ async function renderPublic(): Promise<void> {
     data.pauseMax,
     data.pauseEnabled,
     data.pinSet,
+    data.limits.map((l) => [l.ruleId, l.status, l.mode, !!l.resetAt]),
   ]);
   if (key === publicViewKey) {
+    if (page === "popup") {
+      livePopup(data);
+      return;
+    }
+    liveLock(data);
     const today = document.getElementById("public-today");
     if (today) today.textContent = duration(data.todayMs, lang);
     const remaining = document.getElementById("public-remaining");
@@ -1625,68 +1973,12 @@ async function renderPublic(): Promise<void> {
   for (const check of v?.checks ?? []) checks.add(check);
   app.replaceChildren();
   const main = el("main", page === "popup" ? "popup" : "blocked");
-  main.append(brand());
+  if (page !== "popup") main.append(brand());
   if (page === "popup") {
-    main.append(el("p", "muted", tr("intro")));
-    const summary = card();
-    if (v) summary.append(el("strong", "domain", v.host));
-    const today = el("p", "metric", duration(data.todayMs, lang));
-    today.id = "public-today";
-    summary.append(today, el("small", "muted", tr("today")));
-    if (v?.leftMs != null) {
-      const remaining = el(
-        "p",
-        "",
-        `${tr("remaining")}: ${duration(v.leftMs + 59_999, lang)}`,
-      );
-      remaining.id = "public-remaining";
-      summary.append(remaining);
-    }
-    if (reason === "break") {
-      summary.append(
-        el("p", "", tr("break")),
-        button(
-          u("openBreak"),
-          () => {
-            void browser.tabs.create({
-              url:
-                browser.runtime.getURL("ui/blocked.html") +
-                "?url=" +
-                encodeURIComponent(currentUrl),
-            });
-          },
-          "button primary wide",
-        ),
-      );
-    }
-    main.append(summary);
-    if (
-      reason === "quota" ||
-      (data.pauseUntil > Date.now() &&
-        reason !== "break" &&
-        reason !== "manual")
-    )
-      main.append(pauseForm(data));
-    main.append(
-      button(
-        tr("settings"),
-        () => {
-          void browser.runtime.openOptionsPage();
-        },
-        "button wide",
-      ),
-    );
-    main.append(
-      button(
-        u("about"),
-        () => {
-          void browser.tabs.create({
-            url: browser.runtime.getURL("ui/options.html") + "#about",
-          });
-        },
-        "button subtle wide",
-      ),
-    );
+    main.classList.add("popup-v2");
+    app.append(main);
+    popupView(main, data);
+    return;
   } else {
     const hero = card();
     hero.classList.add("lock-card");
@@ -1707,17 +1999,23 @@ async function renderPublic(): Promise<void> {
       ),
       el("p", "domain muted", v?.host ?? ""),
     );
-    if (v)
+    const limit = data.limits.find((l) => l.ruleId === v?.ruleId);
+    if (reason === "quota" && limit) {
+      hero.append(el("p", "lock-used", limitDetail(limit)));
+      if (limit.resetAt) {
+        const back = el("p", "countdown");
+        back.id = "lock-reset";
+        back.setAttribute("role", "timer");
+        back.setAttribute("aria-live", "off");
+        back.textContent = clock(limit.resetAt - Date.now());
+        hero.append(
+          el("p", "muted", u("resetsAt", { time: timeOfDay(limit.resetAt) })),
+          back,
+        );
+      }
+    } else if (v && reason !== "break")
       hero.append(
         el("p", "", `${tr("used")}: ${duration(data.todayMs, lang)}`),
-      );
-    if (v?.resetAt && reason === "quota")
-      hero.append(
-        el(
-          "p",
-          "",
-          `${tr("resetAt")}: ${new Date(v.resetAt).toLocaleString(lang)}`,
-        ),
       );
     if (v && reason === "break") {
       const count = el("p", "countdown");
@@ -1765,8 +2063,12 @@ async function renderPublic(): Promise<void> {
       (data.pauseUntil > Date.now() &&
         reason !== "break" &&
         reason !== "manual")
-    )
-      main.append(pauseForm(data));
+    ) {
+      pauseOpen = reason === "quota";
+      const pause = pauseCard(data);
+      pause.classList.add("card");
+      main.append(pause);
+    }
     main.append(
       button(
         tr("settings"),
@@ -1814,10 +2116,17 @@ async function start(): Promise<void> {
       currentUrl = "";
     }
     await renderPublic();
+    if (page === "popup")
+      setInterval(() => {
+        run(renderPublic);
+      }, 1000);
     if (page === "blocked") {
       setInterval(() => {
         if (document.visibilityState === "visible") run(renderPublic);
       }, 5000);
+      setInterval(() => {
+        if (lastPublic) liveLock(lastPublic);
+      }, 1000);
       setInterval(updateBreakClock, 250);
       document.addEventListener("visibilitychange", updateBreakClock);
     }

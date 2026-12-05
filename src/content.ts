@@ -19,8 +19,11 @@ function playing(): boolean {
     (media) => !media.paused && !media.ended && media.readyState >= 2,
   );
 }
-function notice(text: string): void {
-  if (Date.now() - lastNotice < 30_000) return;
+function notice(text: string, warning = false): void {
+  if (!warning && Date.now() - lastNotice < 30_000) return;
+  document
+    .querySelectorAll("[data-timeharbor-reminder]")
+    .forEach((old) => old.remove());
   lastNotice = Date.now();
   const host = document.createElement("div");
   host.dataset.timeharborReminder = "true";
@@ -29,7 +32,10 @@ function notice(text: string): void {
   const shadow = host.attachShadow({ mode: "closed" }),
     box = document.createElement("div");
   box.style.cssText =
-    "display:flex;align-items:center;gap:20px;font:14px/1.7 system-ui,sans-serif;background:#382c86;color:#fff;padding:17px 20px;border:1px solid #aaa2ff;border-radius:18px;box-shadow:0 14px 45px #34235c44;white-space:pre-line";
+    "display:flex;align-items:center;gap:20px;font:14px/1.7 system-ui,sans-serif;color:#fff;padding:17px 20px;border-radius:18px;box-shadow:0 14px 45px #34235c44;white-space:pre-line;" +
+    (warning
+      ? "background:#7a4310;border:1px solid #f0b35c;font-weight:600"
+      : "background:#382c86;border:1px solid #aaa2ff");
   const message = document.createElement("span");
   message.textContent = text;
   box.append(message);
@@ -41,7 +47,8 @@ function notice(text: string): void {
     "background:#ffffff18;color:#fff;border:0;border-radius:50%;font:24px system-ui;cursor:pointer;width:34px;height:34px;flex-shrink:0";
   close.addEventListener("click", () => host.remove());
   box.append(close);
-  box.setAttribute("role", "status");
+  box.setAttribute("role", warning ? "alert" : "status");
+  box.dir = "auto";
   shadow.append(box);
   const parent = document.fullscreenElement;
   (parent && !(parent instanceof HTMLMediaElement)
@@ -81,7 +88,25 @@ async function heartbeat(force = false): Promise<void> {
       visible: document.visibilityState === "visible",
     });
     interacted = false;
-    if (result?.ok && result.data?.remind) {
+    if (result?.ok && typeof result.data?.warn === "number") {
+      const data = result.data;
+      const minutes = data.warn as number;
+      const left = Math.max(
+        1,
+        Math.ceil((data.current?.leftMs ?? minutes * 60_000) / 60_000),
+      );
+      const host = String(data.current?.host ?? location.hostname);
+      const language = data.language as string;
+      const count = new Intl.NumberFormat(language).format(left);
+      notice(
+        language === "fa"
+          ? `⏳ TimeHarbor\nفقط ${count} دقیقه از وقت ${host} مانده است.`
+          : language === "ar"
+            ? `⏳ TimeHarbor\nتبقى ${count} دقيقة فقط على ${host}.`
+            : `⏳ TimeHarbor\nOnly ${count} min left on ${host}.`,
+        true,
+      );
+    } else if (result?.ok && result.data?.remind) {
       const data = result.data;
       const language = data.language as string;
       const used = Math.floor(data.todayMs / 60_000),

@@ -9,7 +9,7 @@ import { uxBrowserChecks } from "./ux-browser-checks.mjs";
 import { defaultConfig, freshState, dayKey } from "../src/core.ts";
 const uuid = "58c9de2a-1717-4d49-a1cf-8b3f6af45a21",
   id = "timeharbor@saeedsepehr.github.io";
-let finish;
+let finish, site;
 const outcome = new Promise((r) => {
   finish = r;
 });
@@ -128,6 +128,12 @@ const server = createServer(async (req, res) => {
       return;
     }
     res.setHeader("Content-Type", "text/html");
+    if (req.url === "/jump") {
+      res.end(
+        `<!doctype html><title>Jump</title><script>setTimeout(()=>{location.href=${JSON.stringify(site)}},300)</script>`,
+      );
+      return;
+    }
     res.end(
       "<!doctype html><title>TimeHarbor local fixture</title><button>Activity fixture</button>",
     );
@@ -137,8 +143,8 @@ const server = createServer(async (req, res) => {
   }
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const port = server.address().port,
-  site = "http://localhost:" + port + "/";
+const port = server.address().port;
+site = "http://localhost:" + port + "/";
 const testDir = path.resolve("work/firefox-smoke-extension");
 await mkdir(testDir, { recursive: true });
 await cp("dist", testDir, { recursive: true });
@@ -148,7 +154,8 @@ await writeFile(path.join(testDir, "ui/options.html"), html);
 let harness = await readFile("scripts/firefox-harness.js", "utf8");
 harness = harness
   .replaceAll("__SITE_URL__", site)
-  .replaceAll("__REPORT_URL__", site + "result");
+  .replaceAll("__REPORT_URL__", site + "result")
+  .replaceAll("__JUMP_URL__", "http://127.0.0.1:" + port + "/jump");
 await writeFile(path.join(testDir, "ui/smoke.js"), harness);
 let driver, timer;
 try {

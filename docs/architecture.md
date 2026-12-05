@@ -26,15 +26,19 @@ Long unobserved gaps above twenty seconds are discarded rather than charging sys
 
 ## Enforcement and authorization
 
-Firefox's blocking webRequest handler evaluates top-level HTTP(S) navigation. Existing tabs are redirected to a packaged lock page after an observed policy violation. Blocking has priority over ordinary pause exceptions. A global break can affect unconfigured ordinary websites, subject to Firefox's restricted-page rules.
+Firefox's blocking webRequest handler evaluates top-level HTTP(S) navigation. Both builds list the lock page in `web_accessible_resources`: Firefox drops a webRequest redirect from a web navigation to an extension page that is not web-accessible, which previously made expired sites fail to load silently. Existing tabs are redirected to a packaged lock page after an observed policy violation. Blocking has priority over ordinary pause exceptions. A global break can affect unconfigured ordinary websites, subject to Firefox's restricted-page rules.
 
-Manual blocks and active breaks take precedence over quota pauses. A new pause requires an exhausted quota and the configured PIN. Active paused usage still schedules breaks, while leaving quota usage unchanged. Optional checklist progress can be saved during a break; required confirmations are accepted only after its deadline. Both modes require Continue after the minimum duration. A distinct skip action requires the profile's explicit permission. Completion/skip records and checked labels are stored locally.
+Manual blocks and active breaks take precedence over timer pauses. A parent can pause the timer at any time with the configured PIN, within the daily pause allowance on the configured calendar; the background validates duration, allowance and PIN. Active paused usage still schedules breaks, while leaving quota usage unchanged. Optional checklist progress can be saved during a break; required confirmations are accepted only after its deadline. Both modes require Continue after the minimum duration. A distinct skip action requires the profile's explicit permission. Completion/skip records and checked labels are stored locally.
 
 The lock-page countdown derives from the absolute break deadline and updates locally once per second without rebuilding the form. Policy refreshes run every five seconds while visible. Field help uses the browser's native title tooltip on hover and a click/keyboard-accessible explanation dialog; hidden descriptions are linked to form controls. Native dialogs provide modal focus handling. Production scripts remain packaged under the existing CSP.
 
 Settings reads, writes and reports require an expiring session when a PIN exists. Sessions are generated after background-side PIN verification and stored in storage.session. Every privileged message checks the actual Firefox-supplied extension ID, extension UUID/host and exact UI pathname. Content-script data only reaches the activity route, which uses Firefox's sender.tab URL instead of a claimed domain.
 
 The fixed four-digit PIN is a deliberate product constraint, not strong device-level protection. A random salt and PBKDF2-SHA256 (310,000 iterations) protect the stored verifier; failed attempts receive persistent exponential backoff. No reset/recovery service exists in this alpha.
+
+## Time visibility
+
+The popup polls public state once a second and shows the current site's remaining allowance as a live gauge (used of total, reset time, or a countdown to reset once expired), every configured limit with its status, and the PIN pause. The toolbar badge shows remaining time per tab (hours, then minutes; amber at ten minutes, `0` when expired, `II` while paused). The content script shows a distinct heads-up at 10, 5 and 1 minutes left, once per mark and allowance window. The lock page counts down to the allowance reset.
 
 ## Browser portability
 
