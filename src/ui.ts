@@ -306,7 +306,7 @@ function toggle(
 function brand(): HTMLElement {
   const b = el("div", "brand");
   const img = el("img");
-  img.src = "../icon.svg";
+  img.src = "../icons/128.png";
   img.alt = "";
   b.append(img, el("strong", "", "TimeHarbor"));
   return b;

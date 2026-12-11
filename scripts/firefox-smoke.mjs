@@ -88,7 +88,7 @@ const server = createServer(async (req, res) => {
           "/content.js",
           "/ui/app.js",
           "/ui/app.css",
-          "/icon.svg",
+          "/icons/128.png",
           "/fonts/vazir/Vazir-Regular.woff2",
           "/fonts/vazir/Vazir-Medium.woff2",
           "/fonts/vazir/Vazir-Bold.woff2",
@@ -122,7 +122,9 @@ const server = createServer(async (req, res) => {
               ? "text/css"
               : file.endsWith(".woff2")
                 ? "font/woff2"
-                : "image/svg+xml",
+                : file.endsWith(".png")
+                  ? "image/png"
+                  : "image/svg+xml",
       );
       res.end(contents);
       return;
