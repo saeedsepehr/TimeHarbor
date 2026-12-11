@@ -1,6 +1,5 @@
 import { build } from "esbuild";
 import { mkdir, cp, writeFile, readFile } from "node:fs/promises";
-import { iconPng } from "./icons.mjs";
 const chromium = process.argv.includes("--chromium");
 const outdir = chromium ? "dist-chromium" : "dist";
 const oauthBroker = process.env.TIMEHARBOR_OAUTH_BROKER ?? "";
@@ -41,12 +40,10 @@ await build({
   legalComments: "eof",
 });
 await cp("public", outdir, { recursive: true });
-await mkdir(outdir + "/icons", { recursive: true });
+// App icons are rendered from assets/icon-source.png into public/icons/
+// (16 px is hand-simplified so the pause bars stay legible).
 const icons = {};
-for (const size of [16, 32, 48, 96, 128]) {
-  icons[size] = `icons/${size}.png`;
-  await writeFile(`${outdir}/${icons[size]}`, iconPng(size));
-}
+for (const size of [16, 32, 48, 96, 128]) icons[size] = `icons/${size}.png`;
 const manifest = {
   manifest_version: 3,
   name: "TimeHarbor: Website Limits & Healthy Breaks",
