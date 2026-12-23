@@ -46,10 +46,10 @@ const icons = {};
 for (const size of [16, 32, 48, 96, 128]) icons[size] = `icons/${size}.png`;
 const manifest = {
   manifest_version: 3,
-  name: "TimeHarbor: Website Limits & Healthy Breaks",
+  name: "TimeHarbor: Website Time Limits & Break Reminders",
   version: JSON.parse(await readFile("package.json", "utf8")).version,
   description:
-    "Mindful browsing with private time limits, healthy breaks, PIN controls and local reports.",
+    "Website time limits and break reminders for kids and adults. See time left, lock sites when time is up. Private, no account.",
   permissions: [
     "storage",
     "tabs",
