@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Clearer extension name and summary in the browser and the stores: "Website Time Limits & Break Reminders".
+
 ## 0.4.4
 
 - New TimeHarbor pause icon in the toolbar, extension manager, popup, settings and lock page.
